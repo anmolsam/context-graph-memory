@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from context_graph_memory import MAX_HOPS, GraphStore
+from context_graph_memory import MAX_HOPS, GraphStore, __version__
 from context_graph_memory.audit import audit
 from context_graph_memory.mcp import serve
 from context_graph_memory.pack import build_pack
@@ -95,7 +95,7 @@ def test_stdio_process_with_live_wal_and_no_mutations(graph: GraphStore, db_path
     assert [reply["id"] for reply in replies] == ["start", *range(1, 11)]
     init = replies[0]["result"]
     assert init["protocolVersion"] == "2025-06-18"
-    assert init["serverInfo"] == {"name": "context-graph-memory", "version": "0.1.0"}
+    assert init["serverInfo"] == {"name": "context-graph-memory", "version": __version__}
     assert set(init["capabilities"]) == {"tools"}
     assert replies[1]["result"] == {}
     definitions = replies[2]["result"]["tools"]
@@ -112,6 +112,10 @@ def test_stdio_process_with_live_wal_and_no_mutations(graph: GraphStore, db_path
         assert schema["type"] == "object" and schema["additionalProperties"] is False
         assert set(schema["required"]) <= set(schema["properties"])
     assert definitions[1]["inputSchema"]["properties"]["hops"]["maximum"] == MAX_HOPS
+    for definition in definitions[:2]:
+        direction = definition["inputSchema"]["properties"]["direction"]
+        assert direction["default"] == "both"
+        assert set(direction["enum"]) == {"both", "outgoing", "incoming"}
     assert payload(replies[3]) == graph.query("agent-a", as_of=at)
     assert (
         payload(replies[4])
@@ -125,6 +129,21 @@ def test_stdio_process_with_live_wal_and_no_mutations(graph: GraphStore, db_path
     assert not payload(replies[8])["observations"]
     assert replies[9]["error"]["code"] == -32602
     assert replies[10]["error"]["code"] == -32601
+
+
+def test_mcp_query_and_pack_follow_requested_direction(
+    graph: GraphStore, db_path: Path
+) -> None:
+    graph.link("agent-a", "uses", "procedure-retry", "doc:1")
+    graph.link("procedure-retry", "checks", "rule-timeout", "doc:2")
+    query, pack = run_server(
+        db_path,
+        tool(1, "graph_query", key="procedure-retry", direction="outgoing"),
+        tool(2, "graph_pack", seeds=["procedure-retry"], direction="incoming"),
+    )
+    assert [edge["source"] for edge in payload(query)["edges"]] == ["doc:2"]
+    text = payload(pack)["text"]
+    assert "agent-a" in text and "rule-timeout" not in text
 
 
 def test_all_tools_leave_closed_database_bytes_unchanged(db_path: Path) -> None:
@@ -174,6 +193,7 @@ def test_all_tools_leave_closed_database_bytes_unchanged(db_path: Path) -> None:
         (tool(1, "graph_query", key="a", db="new.sqlite"), -32602),
         (tool(1, "graph_query", key="a", hops=MAX_HOPS + 1), -32602),
         (tool(1, "graph_query", key="a", hops=True), -32602),
+        (tool(1, "graph_query", key="a", direction="sideways"), -32602),
         (tool(1, "graph_pack", seeds=[]), -32602),
         (tool(1, "graph_pack", seeds="agent-a"), -32602),
         (tool(1, "graph_pack", seeds=["agent-a", 2]), -32602),
@@ -182,6 +202,7 @@ def test_all_tools_leave_closed_database_bytes_unchanged(db_path: Path) -> None:
         (tool(1, "graph_pack", seeds=["a"], budget=-1), -32602),
         (tool(1, "graph_pack", seeds=["a"], budget=1.5), -32602),
         (tool(1, "graph_pack", seeds=["a"], hops=-1), -32602),
+        (tool(1, "graph_pack", seeds=["a"], direction="sideways"), -32602),
         (tool(1, "graph_audit", functional_relations=[""]), -32602),
         (tool(1, "graph_audit", stale_days=-1), -32602),
         (tool(1, "graph_stats", write=True), -32602),

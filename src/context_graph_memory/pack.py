@@ -6,7 +6,7 @@ import json
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 
-from .graph import reached_records
+from .graph import Direction, reached_records
 from .models import Edge, Entity, Observation
 from .store import GraphStore
 from .validation import Time, age_days, timestamp
@@ -92,6 +92,7 @@ def build_pack(
     *,
     budget: int = DEFAULT_BUDGET,
     hops: int = DEFAULT_HOPS,
+    direction: Direction = "both",
     decay: float = DEFAULT_DECAY,
     as_of: Time | None = None,
 ) -> ContextPack:
@@ -104,7 +105,7 @@ def build_pack(
     candidates: list[PackItem] = []
     total = 0
     with store._snapshot() as db:
-        for depth, record in reached_records(db, seeds, hops, at):
+        for depth, record in reached_records(db, seeds, hops, at, direction=direction):
             total += 1
             if budget:
                 item = _item(record, depth, at, decay)

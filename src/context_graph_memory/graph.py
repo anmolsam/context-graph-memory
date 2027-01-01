@@ -1,4 +1,4 @@
-"""Batched, bidirectional breadth-first traversal within a single read snapshot."""
+"""Batched breadth-first traversal within a single read snapshot."""
 
 from __future__ import annotations
 
@@ -6,13 +6,20 @@ import json
 import sqlite3
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, Literal
 
 from .models import Edge, Entity, Observation
 from .storage import active
 from .validation import canonical, text
 
 MAX_HOPS = 4
+Direction = Literal["both", "outgoing", "incoming"]
+_EDGE_FIELDS: dict[Direction, tuple[str, ...]] = {
+    "both": ("subject", "target"),
+    "outgoing": ("subject",),
+    "incoming": ("target",),
+}
+DIRECTIONS = tuple(_EDGE_FIELDS)
 _BATCH_SIZE = 400
 _SEARCH_COLUMNS = {
     "entities": ("key", "name", "type", "attributes"),
@@ -99,9 +106,14 @@ def reached_records(
     hops: int,
     at: str,
     history: bool = False,
+    *,
+    direction: Direction = "both",
 ) -> Iterator[tuple[int, Entity | Edge | Observation]]:
     """Stream each reached record once. Only keys, IDs and distances must survive a batch."""
     check_hops(hops)
+    if direction not in DIRECTIONS:
+        raise ValueError("direction must be both, outgoing or incoming")
+    fields = _EDGE_FIELDS[direction]
     if not seeds or isinstance(seeds, str):
         raise ValueError("seeds must be a non-empty sequence of keys")
     frontier = sorted({text(key, "key") for key in seeds})
@@ -109,7 +121,7 @@ def reached_records(
     edge_hops: dict[int, int] = {}
     for depth in range(1, hops + 1):
         reached: set[str] = set()
-        for row in _matching(db, "edges", ("subject", "target"), frontier, at, history):
+        for row in _matching(db, "edges", fields, frontier, at, history):
             if row["id"] in edge_hops:
                 continue
             edge = edge_from(row)
@@ -141,9 +153,11 @@ def walk(
     hops: int,
     at: str,
     history: bool,
+    *,
+    direction: Direction = "both",
 ) -> Neighborhood:
     result = Neighborhood({}, [], [], [])
-    for depth, record in reached_records(db, seeds, hops, at, history):
+    for depth, record in reached_records(db, seeds, hops, at, history, direction=direction):
         if isinstance(record, Entity):
             result.depths[record.key] = depth
             result.entities.append(record)

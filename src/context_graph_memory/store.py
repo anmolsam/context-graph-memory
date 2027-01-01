@@ -332,17 +332,21 @@ class GraphStore:
         seeds: Sequence[str],
         *,
         hops: int = 1,
+        direction: graph.Direction = "both",
         as_of: Time | None = None,
         include_history: bool = False,
     ) -> graph.Neighborhood:
         with self._snapshot() as db:
-            return graph.walk(db, seeds, hops, timestamp(as_of), include_history)
+            return graph.walk(
+                db, seeds, hops, timestamp(as_of), include_history, direction=direction
+            )
 
     def query(
         self,
         key: str | None = None,
         *,
         hops: int = 1,
+        direction: graph.Direction = "both",
         search: str | None = None,
         as_of: Time | None = None,
         include_history: bool = False,
@@ -350,11 +354,17 @@ class GraphStore:
         if key is not None:
             key = text(key, "key")
             result = self.neighborhood(
-                [key], hops=hops, as_of=as_of, include_history=include_history
+                [key],
+                hops=hops,
+                direction=direction,
+                as_of=as_of,
+                include_history=include_history,
             )
             return result.query_result(key, search)
         if search is None:
             raise ValueError("provide a key or search text")
+        if direction != "both":
+            raise ValueError("direction must be 'both' when searching without a key")
         graph.check_hops(hops)
         with self._snapshot() as db:
             return graph.search_all(db, search, timestamp(as_of), include_history)

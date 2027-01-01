@@ -63,6 +63,22 @@ def test_hop_decay_applies_to_incoming_links_and_edge_notes(chain: GraphStore) -
     assert all(i.score == 1 for i in unlimited.items if i.kind == "observation")
 
 
+def test_directed_pack_scores_edges_from_the_traversed_endpoint(graph: GraphStore) -> None:
+    graph.link("agent-a", "uses", "procedure-retry", "doc:1", valid_from=AT)
+    graph.link("rule-timeout", "limits", "procedure-retry", "doc:2", valid_from=AT)
+    back = graph.link("procedure-retry", "checks", "agent-a", "doc:3", valid_from=AT)
+    graph.observe(None, "verified", "yes", "review:1", edge_id=back.id, valid_from=AT)
+    pack = build_pack(
+        graph, ["agent-a", "rule-timeout"], direction="outgoing", as_of=AT, decay=0.5
+    )
+    assert [(i.source, i.hops, i.score) for i in pack.items if i.kind != "entity"] == [
+        ("doc:1", 1, 0.5),
+        ("doc:2", 1, 0.5),
+        ("doc:3", 2, 0.25),
+        ("review:1", 2, 0.25),
+    ]
+
+
 def test_order_and_json_are_reproducible_across_reopen(
     chain: GraphStore, db_path: Path
 ) -> None:

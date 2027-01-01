@@ -91,6 +91,24 @@ def test_cli_link_correction_and_expiry(graph: GraphStore, run: Callable[[str], 
     assert len(json.loads(run("query agent-a --include-history --json"))["edges"]) == 2
 
 
+def test_direction_keeps_other_workers_out_of_a_pack(run: Callable[[str], str]) -> None:
+    for key in ("worker-a", "worker-b", "policy", "rule"):
+        run(f"add-entity {key}")
+    run("link worker-a follows policy --source plan:1")
+    run("link worker-b follows policy --source plan:2")
+    run("link policy requires rule --source plan:3")
+    run("observe worker-b task unrelated --source queue:2")
+    run("observe rule limit 2 --source guide:1")
+
+    assert "unrelated" in json.loads(run("pack worker-a --json"))["text"]
+    pack = json.loads(run("pack worker-a --direction outgoing --json"))
+    assert "guide:1" in pack["text"] and "worker-b" not in pack["text"]
+    assert (pack["items_included"], pack["items_dropped"]) == (6, 0)
+    users = json.loads(run("query policy --direction incoming --json"))
+    assert [e["key"] for e in users["entities"]] == ["policy", "worker-a", "worker-b"]
+    assert [e["subject"] for e in users["edges"]] == ["worker-a", "worker-b"]
+
+
 @pytest.mark.parametrize("budget", [0, 10, 30, 200])
 def test_cli_pack_text_matches_json_and_report_is_separate(
     graph: GraphStore, db_path: Path, capsys: pytest.CaptureFixture[str], budget: int
@@ -158,6 +176,7 @@ def test_cli_audit_findings_reported_with_success_exit(
         "observe retries 2 --source doc:1",
         "query missing",
         "query",
+        "query --search doc --direction outgoing",
         "query agent-a --as-of invalid",
         "pack missing",
         "pack agent-a --budget -1",
@@ -192,7 +211,9 @@ def test_read_commands_cannot_create_missing_db(
         "link a uses b",
         "observe a p v",
         "query a --hops 99",
+        "query a --direction sideways",
         "pack a --hops -1",
+        "pack a --direction sideways",
         "pack",
     ],
 )

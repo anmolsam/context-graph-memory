@@ -10,7 +10,7 @@ from typing import Any, NoReturn, TextIO
 
 from . import __version__
 from .audit import DEFAULT_STALE_DAYS, audit
-from .graph import MAX_HOPS
+from .graph import DIRECTIONS, MAX_HOPS
 from .pack import DEFAULT_BUDGET, DEFAULT_DECAY, DEFAULT_HOPS, build_pack
 from .store import GraphStore
 
@@ -18,6 +18,12 @@ _VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 _TEXT = {"type": "string", "minLength": 1}
 _AS_OF = {**_TEXT, "description": "ISO 8601 date or timestamp (default now)"}
 _HOPS = {"type": "integer", "minimum": 0, "maximum": MAX_HOPS}
+_DIRECTION = {
+    **_TEXT,
+    "enum": list(DIRECTIONS),
+    "default": "both",
+    "description": "Follow outgoing edges to targets, incoming edges to subjects, or both.",
+}
 _STRINGS = {"type": "array", "items": _TEXT}
 
 
@@ -40,11 +46,13 @@ def _tool(
 _TOOLS = [
     _tool(
         "graph_query",
-        "Read an entity neighborhood or search literal text. Provide key, search or both.",
+        "Read an entity neighborhood or search literal text. Provide key, search or both. "
+        "Incoming or outgoing traversal requires a key.",
         {
             "key": {**_TEXT, "description": "Stable entity key"},
             "search": {**_TEXT, "description": "Case-insensitive substring"},
             "hops": {**_HOPS, "default": 1},
+            "direction": _DIRECTION,
             "include_history": {"type": "boolean", "default": False},
             "as_of": _AS_OF,
         },
@@ -56,6 +64,7 @@ _TOOLS = [
             "seeds": {**_STRINGS, "minItems": 1},
             "budget": {"type": "integer", "minimum": 0, "default": DEFAULT_BUDGET},
             "hops": {**_HOPS, "default": DEFAULT_HOPS},
+            "direction": _DIRECTION,
             "decay": {
                 "type": "number",
                 "exclusiveMinimum": 0,
@@ -99,7 +108,11 @@ def _matches(value: Any, schema: dict[str, Any]) -> bool:
             and all(_matches(item, schema["items"]) for item in value)
         )
     if kind == "string":
-        return isinstance(value, str) and len(value.strip()) >= schema["minLength"]
+        return (
+            isinstance(value, str)
+            and len(value.strip()) >= schema["minLength"]
+            and ("enum" not in schema or value in schema["enum"])
+        )
     if kind == "boolean":
         return type(value) is bool
     if type(value) is not int and not (kind == "number" and type(value) is float):

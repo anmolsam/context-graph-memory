@@ -11,7 +11,7 @@ from dataclasses import asdict
 from typing import Any
 
 from .audit import DEFAULT_STALE_DAYS, audit
-from .graph import MAX_HOPS
+from .graph import DIRECTIONS, MAX_HOPS
 from .mcp import serve
 from .pack import DEFAULT_BUDGET, DEFAULT_DECAY, DEFAULT_HOPS, build_pack
 from .store import GraphStore
@@ -81,7 +81,9 @@ def _parser() -> argparse.ArgumentParser:
     _evidence(observe)
 
     query = command("query", "Read an entity neighborhood or search literal text.")
-    query.add_argument("key", nargs="?", help="entity key (optional with --search)")
+    query.add_argument(
+        "key", nargs="?", help="entity key (optional with --search and --direction both)"
+    )
     query.add_argument("--search", help="case-insensitive substring")
     query.add_argument(
         "--history",
@@ -120,6 +122,13 @@ def _parser() -> argparse.ArgumentParser:
         help="also check this single-valued relation (repeatable)",
     )
     for sub, default in ((query, 1), (pack, DEFAULT_HOPS)):
+        sub.add_argument(
+            "--direction",
+            choices=DIRECTIONS,
+            default="both",
+            help="follow edges from subject to target (outgoing), in reverse (incoming), "
+            "or both ways (default)",
+        )
         sub.add_argument(
             "--hops",
             type=int,
@@ -193,6 +202,7 @@ def _run(store: GraphStore, args: argparse.Namespace) -> dict[str, Any]:
             args.key,
             search=args.search,
             hops=args.hops,
+            direction=args.direction,
             as_of=args.as_of,
             include_history=args.history,
         )
@@ -202,6 +212,7 @@ def _run(store: GraphStore, args: argparse.Namespace) -> dict[str, Any]:
             args.seeds,
             budget=args.budget,
             hops=args.hops,
+            direction=args.direction,
             decay=args.decay,
             as_of=args.as_of,
         ).to_dict()

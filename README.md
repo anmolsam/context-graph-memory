@@ -33,6 +33,26 @@ The pack includes four items and uses 77 of the 100 estimated tokens.
 
 Repeat the pack command with `--as-of 2026-01-09` to recover the earlier limit. Run `python examples/retry.py retry.sqlite` for a [two-hop example](examples/retry.py) that compares both dates and checks the graph.
 
+## Follow links in one direction
+
+Two workers share a policy. With the default two-hop pack, a walk from `worker-a` can reach `worker-b` through that policy. Use `outgoing` to follow the policy without pulling in the other worker's task. Use `incoming` from the policy to find who follows it.
+
+Run this example in a directory without an existing `shared.sqlite`.
+
+```sh
+context-graph --db shared.sqlite add-entity worker-a
+context-graph --db shared.sqlite add-entity worker-b
+context-graph --db shared.sqlite add-entity policy
+context-graph --db shared.sqlite link worker-a follows policy --source plan:1
+context-graph --db shared.sqlite link worker-b follows policy --source plan:2
+context-graph --db shared.sqlite observe worker-b task unrelated --source queue:2
+context-graph --db shared.sqlite observe policy limit 2 --source rule:1
+context-graph --db shared.sqlite pack worker-a --direction outgoing
+context-graph --db shared.sqlite query policy --direction incoming
+```
+
+The pack includes the limit and its source `rule:1`. The query returns both workers with the original arrows pointing toward `policy`.
+
 ## Architecture
 
 ```mermaid
@@ -90,6 +110,8 @@ Use `context-graph` or `python -m context_graph_memory`. Place `--db PATH` or `-
 
 Writes accept `--agent-id`, `--excerpt` and `--recorded-at`. Both `link` and `observe` also accept `--confidence`, `--valid-from`, `--valid-to` and `--supersedes ID`. Use the numeric ID from the corresponding table, available in the write's JSON response.
 
+Both `query` and `pack` accept `--direction`. At each hop, `outgoing` follows subject to target, `incoming` follows target to subject, and `both` (default) follows either direction. A query needs a key for `incoming` or `outgoing`.
+
 Search is a literal, case-insensitive substring match over metadata, edge endpoints and relations, observation text, sources and excerpts. With a key it filters the neighborhood. Without a key it searches the graph. `--history` includes superseded, expired and future records.
 
 Successful commands exit 0, including an audit with findings. Use `total` in the audit JSON to enforce a clean graph. Input and database errors go to stderr with exit 1. Argument parsing errors exit 2.
@@ -111,7 +133,7 @@ Successful commands exit 0, including an audit with findings. Use `total` in the
 
 ## Packing and ranking
 
-Breadth-first traversal follows both directions while preserving each edge's stored direction. Depth ranges from 0 to 4. Seeds have depth 0. Entities use their shortest distance from any seed. An edge uses one plus the smaller endpoint distance. An observation inherits the depth of its subject.
+Breadth-first traversal preserves each edge's stored direction. Depth ranges from 0 to 4. Seeds have depth 0. Entities use their shortest distance from any seed along the allowed paths. An edge uses one plus the distance to its subject for `outgoing`, its target for `incoming`, or its nearer endpoint for `both`. An observation inherits the depth of its subject. Only reached records count toward included and dropped items.
 
 ```text
 recency_weight = 1 / (1 + age_in_days / 30)
@@ -147,10 +169,12 @@ from context_graph_memory.pack import build_pack
 with GraphStore("memory.sqlite", read_only=True) as graph:
     past = graph.query("procedure-retry", as_of="2026-01-09")
     assert past["observations"][0]["value"] == "1"
-    pack = build_pack(graph, ["agent-a"], budget=100, as_of="2026-01-10")
+    pack = build_pack(graph, ["agent-a"], direction="outgoing", budget=100, as_of="2026-01-10")
     print(pack.text)
     print(audit(graph, as_of="2026-01-10")["counts"])
 ```
+
+`GraphStore.neighborhood`, `GraphStore.query` and `build_pack` accept `direction="both"` (default), `"outgoing"` or `"incoming"`.
 
 For writes, open `GraphStore(path)`. Methods `add_entity`, `link` and `observe` return typed records. Pass `supersedes=old.id` to correct an edge or observation. Use `graph.observe(None, "confirmed", "yes", "review:1", edge_id=edge.id)` to confirm an edge. The [example](examples/retry.py) shows the complete lifecycle.
 
@@ -160,8 +184,8 @@ Start `context-graph --db memory.sqlite mcp`. Each request and response occupies
 
 | Tool | Arguments and result |
 | --- | --- |
-| `graph_query` | Supply `key`, `search` or both. Optional `hops`, `include_history` and `as_of`. Returns matching graph records. |
-| `graph_pack` | Supply a nonempty `seeds` array. Optional `budget`, `hops`, `decay` and `as_of`. Returns the same pack as the JSON CLI. |
+| `graph_query` | Supply `key`, `search` or both. Optional `hops`, `direction` (with a key), `include_history` and `as_of`. Returns matching graph records. |
+| `graph_pack` | Supply a nonempty `seeds` array. Optional `budget`, `hops`, `direction`, `decay` and `as_of`. Returns the same pack as the JSON CLI. |
 | `graph_audit` | Optional `stale_days`, `functional_relations` array and `as_of`. Returns counts and details. |
 | `graph_stats` | Optional `as_of` for active edge counting. Returns `entities`, `edges`, `active_edges`, `superseded_edges`, `observations`, `provenance` and `journal_mode`. |
 
@@ -180,7 +204,7 @@ Read JSON from `result.content[0].text` when `result.isError` is false. Invalid 
 ```sh
 python -m venv .venv
 . .venv/bin/activate
-python -m pip install -e . pytest ruff mypy
+python -m pip install -e '.[dev]'
 context-graph --help
 pytest -q
 ruff check .

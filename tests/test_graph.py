@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -16,6 +17,45 @@ def test_breadth_first_shortest_distance_and_direction(store: GraphStore) -> Non
     assert [e.key for e in result.entities] == list("abcdef")
     assert len(result.edges) == len({e.id for e in result.edges}) == 8
     assert ("c", "a") in {(e.subject, e.target) for e in result.edges}
+
+
+def test_direction_applies_at_every_hop_in_a_cycle(graph: GraphStore) -> None:
+    first = graph.link("agent-a", "uses", "procedure-retry", "doc:1")
+    middle = graph.link("procedure-retry", "checks", "rule-timeout", "doc:2")
+    last = graph.link("rule-timeout", "limits", "agent-a", "doc:3")
+    note = graph.observe(None, "verified", "yes", "review:1", edge_id=last.id)
+
+    forward = graph.neighborhood(["agent-a"], hops=2, direction="outgoing")
+    assert forward.depths == {"agent-a": 0, "procedure-retry": 1, "rule-timeout": 2}
+    assert forward.edges == [first, middle] and not forward.observations
+    reverse = graph.neighborhood(["agent-a"], hops=2, direction="incoming")
+    assert reverse.depths == {"agent-a": 0, "rule-timeout": 1, "procedure-retry": 2}
+    assert reverse.edges == [middle, last] and reverse.observations == [note]
+    assert graph.neighborhood(["agent-a"], direction="both") == graph.neighborhood(["agent-a"])
+
+
+def test_directed_search_respects_time_and_history(graph: GraphStore) -> None:
+    old = graph.link("agent-a", "uses", "procedure-retry", "doc:1", valid_from="2026-01-01")
+    graph.link(
+        "agent-a", "uses", "rule-timeout", "doc:2", supersedes=old.id, valid_from="2026-01-10"
+    )
+    graph.link("procedure-retry", "checks", "agent-a", "doc:3", valid_from="2026-01-01")
+    result = graph.query(
+        "procedure-retry", direction="incoming", search="doc:", as_of="2026-01-10"
+    )
+    assert not result["edges"]
+    history = graph.query(
+        "procedure-retry", direction="incoming", search="doc:", include_history=True
+    )
+    assert [edge["id"] for edge in history["edges"]] == [old.id]
+    with pytest.raises(ValueError, match="without a key"):
+        graph.query(search="doc:", direction="incoming")
+
+
+@pytest.mark.parametrize("direction", ["sideways", None, []])
+def test_invalid_direction_even_at_zero_hops(graph: GraphStore, direction: Any) -> None:
+    with pytest.raises(ValueError, match="direction"):
+        graph.query("agent-a", direction=direction, hops=0)
 
 
 def test_multiple_seeds_take_minimum_distance(graph: GraphStore) -> None:
